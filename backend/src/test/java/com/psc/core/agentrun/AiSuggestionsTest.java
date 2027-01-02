@@ -152,6 +152,8 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
         List.of(
             map("kind", "catalogue", "ref", REQ),
             map("kind", "evidence", "ref", evidence.toString())),
+        "procedures",
+        AgentToolSupport.procedures(REQ, "not_met", evidence),
         "quotes",
         List.of(map("evidenceId", evidence.toString(), "quote", QUOTE)),
         "evidenceRead",
@@ -322,6 +324,8 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
             List.of(
                 map("kind", "catalogue", "ref", REQ),
                 map("kind", "evidence", "ref", evidence.toString())),
+            "procedures",
+            AgentToolSupport.procedures(REQ, "not_met", evidence),
             "quotes",
             List.of(map("evidenceId", other.toString(), "quote", QUOTE)),
             "evidenceRead",
@@ -351,6 +355,8 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
             List.of(
                 map("kind", "catalogue", "ref", REQ),
                 map("kind", "evidence", "ref", evidence.toString())),
+            "procedures",
+            AgentToolSupport.procedures(REQ, "not_met", evidence),
             "quotes",
             List.of(map("evidenceId", evidence.toString(), "quote", QUOTE)),
             "evidenceRead",
@@ -359,6 +365,9 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
     assertThat(shown.path("kind").asString()).isEqualTo("judgement");
     assertThat(shown.path("startedByMe").asBoolean()).isFalse();
     assertThat(shown.path("content").path("quotes").get(0).path("page").asInt()).isEqualTo(1);
+    JsonNode procedure = shown.path("content").path("procedures").get(0);
+    assertThat(procedure.path("procedureId").asString()).isEqualTo("SDS-1.2.a");
+    assertThat(procedure.path("result").asString()).isEqualTo("not_met");
     assertThat(results(world.manager).get(0).path("startedByMe").asBoolean()).isTrue();
     // Nobody decides it here; that is the review's part.
     assertThat(reject(world.assessor, shown.path("suggestionId").asString()).statusCode())
@@ -678,6 +687,9 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
 
   @Test
   void reportsOfModelCallsHaveTheirOwnLimit() {
+    // The last ten calls are kept for the end of the run.
+    Fixtures.exec("UPDATE psc.agent_run SET tool_calls = 490 WHERE id = ?", run.runId());
+    assertThat(call("get_applicable_requirements", map()).statusCode()).isEqualTo(429);
     // A run that used up its tools can still say what its last model call cost ...
     Fixtures.exec("UPDATE psc.agent_run SET tool_calls = 500 WHERE id = ?", run.runId());
     assertThat(call("record_ai_call", aCall()).statusCode()).isEqualTo(200);
@@ -710,6 +722,8 @@ class AiSuggestionsTest extends ToolListenerIntegrationTest {
             List.of(
                 map("kind", "catalogue", "ref", REQ),
                 map("kind", "evidence", "ref", evidence.toString())),
+            "procedures",
+            AgentToolSupport.procedures(REQ, "not_met", evidence),
             "quotes",
             List.of(map("evidenceId", evidence.toString(), "quote", QUOTE)),
             "evidenceRead",

@@ -4,6 +4,7 @@ import com.psc.core.agentrun.internal.persistence.AgentRunStore;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
 import com.psc.core.agentrun.internal.persistence.AiRecordStore;
 import com.psc.core.agentrun.internal.persistence.AiRecordStore.NewSuggestion;
+import com.psc.core.agentrun.internal.persistence.RunBatchStore;
 import com.psc.core.architecture.ArchitectureProposals;
 import com.psc.core.assessment.ScopeProposals;
 import com.psc.core.discovery.Discovery;
@@ -29,6 +30,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -82,6 +84,9 @@ class Tools {
   /** What a tool runs with. */
   record Call(Run run, OboCall token, VersionContext version, JsonNode input) {}
 
+  /** What no document replaces: a procedure of only these kinds is not met by what the AI reads. */
+  private static final Set<String> BY_A_PERSON = Set.of("interview", "observation");
+
   private static final int DEFAULT_PAGE = 50;
 
   /** A page of text that would not fit the response limit is refused, never cut. */
@@ -102,6 +107,7 @@ class Tools {
   private final Discovery discovery;
   private final ArchitectureProposals architectures;
   private final AgentRunStore store;
+  private final RunBatchStore batches;
   private final AiRecordStore suggestions;
   private final TextChecks text;
   private final JsonMapper json;
@@ -120,6 +126,7 @@ class Tools {
       Discovery discovery,
       ArchitectureProposals architectures,
       AgentRunStore store,
+      RunBatchStore batches,
       AiRecordStore suggestions,
       TextChecks text,
       JsonMapper json) {
@@ -136,6 +143,7 @@ class Tools {
     this.discovery = discovery;
     this.architectures = architectures;
     this.store = store;
+    this.batches = batches;
     this.suggestions = suggestions;
     this.text = text;
     this.json = json;
@@ -456,6 +464,8 @@ class Tools {
       throw TextChecks.rejected(
           "AI_CONCLUSION_WITHOUT_QUOTE", "A conclusion must quote the evidence it rests on");
     }
+    List<Map<String, Object>> procedures =
+        procedures(c, requirementId, proposed, cited.evidence(), in.path("procedures"));
     AiProposals.Outcome outcome =
         proposals.propose(
             "saveDraftFinding",
@@ -474,6 +484,7 @@ class Tools {
     judgement.put("resultingValue", outcome.resultingValue());
     judgement.put("quotes", quotes);
     judgement.put("evidence", read);
+    judgement.put("procedures", procedures);
     // Explains the requirement; it is not evidence and no status rests on it.
     judgement.put(
         "guidance",
@@ -487,6 +498,84 @@ class Tools {
             .toList());
     keep(c, requirementId, "judgement", null, null, judgement);
     return new Result(PLATFORM, verdict(outcome), requirementId);
+  }
+
+  /**
+   * The judgement of every testing procedure of the pinned catalogue, in its order: none left out,
+   * named twice or invented, and a conclusion only if it follows from them (FR-COV-01, ADR-0025
+   * amendment 9). Other proposals may come without.
+   */
+  private List<Map<String, Object>> procedures(
+      Call c, String requirementId, String proposed, Collection<UUID> cited, JsonNode given) {
+    boolean conclusion = "satisfied".equals(proposed) || "not_satisfied".equals(proposed);
+    List<PackCatalogue.Procedure> expected =
+        catalogue
+            .requirement(c.version().packVersionId(), requirementId)
+            .orElseThrow(ApiException::notFound)
+            .procedures();
+    if (given.isEmpty() && (!conclusion || expected.isEmpty())) {
+      return List.of();
+    }
+    Map<String, JsonNode> said = new LinkedHashMap<>();
+    for (JsonNode p : given) {
+      if (said.put(p.path("procedureId").asString(), p) != null) {
+        throw incomplete();
+      }
+    }
+    if (said.size() != expected.size()) {
+      throw incomplete();
+    }
+    List<Map<String, Object>> judged = new ArrayList<>();
+    Set<String> results = new java.util.HashSet<>();
+    for (PackCatalogue.Procedure procedure : expected) {
+      JsonNode p = said.get(procedure.procedureId());
+      if (p == null) {
+        throw incomplete();
+      }
+      text.require(p.path("reason").asString());
+      List<String> evidenceIds = new ArrayList<>();
+      for (JsonNode id : p.path("evidenceIds")) {
+        if (!cited.contains(UUID.fromString(id.asString()))) {
+          throw withoutEvidence();
+        }
+        evidenceIds.add(id.asString());
+      }
+      String result = p.path("result").asString();
+      if (!"not_shown".equals(result) && evidenceIds.isEmpty()) {
+        throw withoutEvidence();
+      }
+      if ("met".equals(result) && BY_A_PERSON.containsAll(procedure.procedureTypes())) {
+        throw TextChecks.rejected(
+            "PROCEDURE_NEEDS_A_PERSON", "An interview or observation is carried out by a person");
+      }
+      results.add(result);
+      judged.add(
+          Map.of(
+              "procedureId",
+              procedure.procedureId(),
+              "result",
+              result,
+              "evidenceIds",
+              evidenceIds,
+              "reason",
+              p.path("reason").asString()));
+    }
+    if ("satisfied".equals(proposed) && !results.equals(Set.of("met"))
+        || "not_satisfied".equals(proposed) && !results.contains("not_met")) {
+      throw TextChecks.rejected(
+          "CONCLUSION_AGAINST_PROCEDURES", "The conclusion does not follow from the procedures");
+    }
+    return judged;
+  }
+
+  private static ApiException incomplete() {
+    return TextChecks.rejected(
+        "PROCEDURES_INCOMPLETE", "Every testing procedure of the requirement is judged once");
+  }
+
+  private static ApiException withoutEvidence() {
+    return TextChecks.rejected(
+        "PROCEDURE_WITHOUT_EVIDENCE", "A judged procedure rests on evidence the finding cites");
   }
 
   /** Answers a person may take over as their own; until then they count for nothing. */
@@ -1113,6 +1202,11 @@ class Tools {
 
   private String trackedRequirement(Call c, String requirementId) {
     if (!proposals.tracks(c.version().versionId(), requirementId)) {
+      throw ApiException.notFound();
+    }
+    // A run for a part of the standard stays within it.
+    List<String> batch = batches.of(c.run().id());
+    if (!batch.isEmpty() && !batch.contains(requirementId)) {
       throw ApiException.notFound();
     }
     return requirementId;

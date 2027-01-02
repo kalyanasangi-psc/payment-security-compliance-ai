@@ -3464,6 +3464,14 @@ export interface components {
                     }[];
                     reasons?: string;
                     quotes?: components["schemas"]["AiQuote"][];
+                    /** @description The judgement of every testing procedure of the requirement, in catalogue order; empty or absent where the AI reached no conclusion */
+                    procedures?: {
+                        procedureId: string;
+                        /** @enum {unknown} */
+                        result: "met" | "not_met" | "not_shown";
+                        evidenceIds: string[];
+                        reason: string;
+                    }[];
                 };
                 /** Format: uuid */
                 runId: string;

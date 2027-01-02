@@ -4596,6 +4596,19 @@ components:
                       additionalProperties: false
                   reasons: { type: string, maxLength: 4000 }
                   quotes: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/AiQuote' } }
+                  procedures:
+                    type: array
+                    maxItems: 50
+                    description: The judgement of every testing procedure of the requirement, in catalogue order; empty or absent where the AI reached no conclusion
+                    items:
+                      type: object
+                      required: [procedureId, result, evidenceIds, reason]
+                      properties:
+                        procedureId: { type: string }
+                        result: { enum: [met, not_met, not_shown] }
+                        evidenceIds: { type: array, maxItems: 5, items: { type: string, format: uuid } }
+                        reason: { type: string, maxLength: 500 }
+                      additionalProperties: false
                 additionalProperties: false
               runId: { type: string, format: uuid }
               current: { type: boolean, description: False when evidence the AI read was replaced since. }

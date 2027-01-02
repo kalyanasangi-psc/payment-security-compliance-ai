@@ -17,6 +17,7 @@ from psc_ai_orchestrator.gateway.types import Data, Part
 
 _KINDS = {"evidenceId": "evidence", "messageId": "message"}
 _HOLDERS = frozenset({*_KINDS, "source", "ref"})
+_LISTS = frozenset({"evidenceIds"})
 _NAME = re.compile(r"^(evidence|message)-[0-9]{1,4}$")
 NAME_PATTERN = r"^(evidence|message)-[0-9]{1,4}$"
 
@@ -53,14 +54,21 @@ class ShortNames:
         """The answer with ids again. A name that was not given is left: it is no id and fails the checks."""
         if isinstance(answer, dict):
             return {
-                k: self._ids.get(v, v)
-                if k in _HOLDERS and isinstance(v, str) and _NAME.fullmatch(v)
+                k: self._id(v)
+                if k in _HOLDERS
+                else [self._id(i) for i in v]
+                if k in _LISTS and isinstance(v, list)
                 else self.restore(v)
                 for k, v in answer.items()
             }
         if isinstance(answer, list):
             return [self.restore(v) for v in answer]
         return answer
+
+    def _id(self, value: Any) -> Any:
+        if isinstance(value, str) and _NAME.fullmatch(value):
+            return self._ids.get(value, value)
+        return self.restore(value)
 
 
 def named_schema(schema: dict[str, Any]) -> dict[str, Any]:

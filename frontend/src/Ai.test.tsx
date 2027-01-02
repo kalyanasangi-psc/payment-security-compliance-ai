@@ -61,6 +61,7 @@ const JUDGEMENT = result("judgement", {
   verdict: "downgraded",
   rationale: HOSTILE,
   quotes: [{ evidenceId: "v-1", quote: "All keys were reviewed.", page: 2 }],
+  procedures: [{ procedureId: "SDS-1.1.a", result: "not_shown", evidenceIds: [], reason: "No date is given." }],
 });
 const SECOND = result("second_opinion", { outcome: "disagree", finding: "satisfied", reasons: "One key is missing.", quotes: [] });
 const ANSWERS = result(
@@ -243,6 +244,7 @@ describe("what the AI says about a requirement", () => {
     expect(panel.textContent).toContain(HOSTILE);
     expect(panel.textContent).toContain("After the platform’s rules: Insufficient evidence");
     expect(panel.textContent).toContain("All keys were reviewed. (page 2)");
+    expect(panel.textContent).toContain("SDS-1.1.a: not shown by the evidence. No date is given.");
     expect(panel.textContent).toContain("It disagrees with the result: Satisfied");
     expect(panel.textContent).toContain("counts for nothing until a person has decided");
     expect(screen.getByRole("link", { name: "Suggested answers for key-review.csv" })).toBeTruthy();

@@ -76,10 +76,15 @@ enum Graph {
   /**
    * The version Core starts, pinned on every run; the AI service refuses any other. It changes with
    * the calls a graph makes: scoping 0.4.0 no longer names a scope category (ADR-0033 amendment 6),
-   * discovery 0.4.0 also proposes parts of the architecture.
+   * discovery 0.4.0 also proposes parts of the architecture, and scoping 0.5.0 and validation 0.4.0
+   * take a part of a large standard and judge every testing procedure (ADR-0025 amendment 9).
    */
   String version() {
-    return this == SCOPING_APPLICABILITY || this == DISCOVERY ? "0.4.0" : "0.3.0";
+    return switch (this) {
+      case SCOPING_APPLICABILITY -> "0.5.0";
+      case DISCOVERY, VALIDATION_GAPS -> "0.4.0";
+      default -> "0.3.0";
+    };
   }
 
   /** API and token name, for example {@code scoping_applicability}. */

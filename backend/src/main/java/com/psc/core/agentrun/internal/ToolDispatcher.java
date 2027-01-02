@@ -47,7 +47,8 @@ import tools.jackson.databind.json.JsonMapper;
  * <ol>
  *   <li>the token's run exists in that tenant and matches the token (version, graph, principal,
  *       membership, product), is running and inside its segment; the call is counted against the
- *       run cap (500), in its own transaction so refused calls count too;
+ *       run cap (500, the last 10 only for its end), in its own transaction so refused calls count
+ *       too;
  *   <li>the tool is in the token's {@code tools[]} and, independently, permitted by the graph's
  *       scopes; it is implemented (otherwise 404 TOOL_NOT_AVAILABLE);
  *   <li>Idempotency-Key, strict JSON (no duplicate keys), the contract's input schema, the per-tool
@@ -66,6 +67,13 @@ class ToolDispatcher {
   static final String REFRESH = "refresh_obo";
   static final String RECORD_CALL = "record_ai_call";
   static final int MAX_CALLS = 500;
+
+  /**
+   * Of these, kept for the end of the run: at its limit it can still say so and name what is left.
+   */
+  static final int KEPT_CALLS = 10;
+
+  private static final Set<String> MAY_USE_KEPT = Set.of("complete_run", REFRESH);
   static final int MAX_REPORTS = 1000;
 
   /** How long after a run ended its last model calls may be reported. */
@@ -204,7 +212,8 @@ class ToolDispatcher {
       throw inactive("run_segment_ended");
     }
     // Reports of model calls have a cap of their own, so they take nothing from the run's tools.
-    if (report ? !reportFits(run) : !store.reserveCall(run.id(), MAX_CALLS)) {
+    int cap = MAY_USE_KEPT.contains(tool) ? MAX_CALLS : MAX_CALLS - KEPT_CALLS;
+    if (report ? !reportFits(run) : !store.reserveCall(run.id(), cap)) {
       throw quota("run_call_cap");
     }
     return run;

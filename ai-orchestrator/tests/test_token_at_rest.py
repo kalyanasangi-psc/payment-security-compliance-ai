@@ -77,22 +77,22 @@ def test_a_token_smuggled_into_configurable_never_reaches_the_metadata_column(
     run = core.create_run(world.a.version, "validation_gaps", world.a.manager)
     token = core.mint(run)
     h.saver.register_thread(
-        run.thread_id, world.a.tenant_id, "validation_gaps", "0.3.0", world.a.version.version_id
+        run.thread_id, world.a.tenant_id, "validation_gaps", "0.4.0", world.a.version.version_id
     )
-    compiled = h.manager._compiled[("validation_gaps", "0.3.0")]
+    compiled = h.manager._compiled[("validation_gaps", "0.4.0")]
     ctx = RunContext(
         thread_id=run.thread_id,
         tenant_id=world.a.tenant_id,
         assessment_version_id=world.a.version.version_id,
         graph="validation_gaps",
-        graph_version="0.3.0",
+        graph_version="0.4.0",
         tools=h.tools,
         gateway=h.gateway,
         tokens=h.tokens,
     )
     # A faulty run-start path: the token as a configurable string, which LangGraph copies into
     # checkpoint metadata (ADR-0018 rev 4). The saver must refuse it before anything is written.
-    config = {"configurable": {"thread_id": run.thread_id, "obo_token": token, "graph_version": "0.3.0"}}
+    config = {"configurable": {"thread_id": run.thread_id, "obo_token": token, "graph_version": "0.4.0"}}
     with pytest.raises(Exception) as raised:  # noqa: B017 - the type is asserted after the scan
         compiled.invoke({"inputEvidence": []}, config, context=ctx, durability="sync")
     assert _scan(postgres, [token]) == [], "the token is at rest"

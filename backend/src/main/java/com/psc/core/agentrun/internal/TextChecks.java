@@ -1,6 +1,7 @@
 package com.psc.core.agentrun.internal;
 
 import com.psc.core.shared.dlp.DlpRuleset;
+import com.psc.core.shared.text.VisibleText;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.Guardrails;
 import java.util.List;
@@ -12,8 +13,8 @@ import org.springframework.stereotype.Component;
 /**
  * Checks for model-written text that Core stores (rationale, justification, reasons): the output
  * sinks of ADR-0029. Refused, never rewritten: blank text, text the DLP rule set would change
- * (payment data, secrets), links and markup (exfiltration by rendering), and restricted vocabulary
- * (G13).
+ * (payment data, secrets), characters without a shape, links and markup (exfiltration by
+ * rendering), and restricted vocabulary (G13).
  */
 @Component
 class TextChecks {
@@ -39,6 +40,10 @@ class TextChecks {
     }
     if (DlpRuleset.packaged().prohibited(text)) {
       throw rejected("TEXT_PROHIBITED_DATA", "Text contains data the DLP rules prohibit");
+    }
+    if (!VisibleText.of(text)
+        .equals(text.replace("\r\n", "\n").replace('\r', '\n').replace('\t', ' '))) {
+      throw rejected("TEXT_HIDDEN_CHARACTERS", "Text contains characters nobody can see");
     }
     if (LINK.matcher(text).find() || MARKUP.matcher(text).find()) {
       throw rejected("TEXT_LINK_OR_MARKUP", "Links and markup are not allowed in AI text");

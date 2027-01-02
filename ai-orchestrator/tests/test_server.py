@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from support.harness import version_of
 from support.pki import AI_SUBJECT, CORE_SUBJECT, TestCa
 from support.tls_core import tls_core
 from support.world import World, build_world
@@ -127,7 +128,7 @@ def _start_body(
     body = {
         "threadId": run.thread_id,
         "graph": graph,
-        "graphVersion": "0.3.0",
+        "graphVersion": version_of(graph),
         "assessmentVersionId": world.a.version.version_id,
         "input": {
             "requirementId": subject,

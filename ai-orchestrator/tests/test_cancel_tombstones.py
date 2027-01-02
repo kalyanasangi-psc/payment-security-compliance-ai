@@ -45,7 +45,7 @@ def _start_args(world: World) -> tuple[Any, tuple[str, str, str, str, dict[str, 
     return run, (
         run.thread_id,
         "validation_gaps",
-        "0.3.0",
+        "0.4.0",
         world.a.version.version_id,
         _evidence(world),
         token,

@@ -30,11 +30,13 @@ def test_ids_become_names_and_names_become_ids() -> None:
     ]
     answer = {
         "citations": [{"kind": "evidence", "ref": "evidence-2"}, {"kind": "catalogue", "ref": "SDS-1.1"}],
+        "procedures": [{"procedureId": "SDS-1.1.a", "evidenceIds": ["evidence-2", "evidence-9"]}],
         "facts": [{"source": "message-1", "quote": "evidence-1"}],
         "toolRequests": [{"tool": "get_evidence", "arguments": {"evidenceId": "evidence-1"}}],
     }
     assert names.restore(answer) == {
         "citations": [{"kind": "evidence", "ref": two}, {"kind": "catalogue", "ref": "SDS-1.1"}],
+        "procedures": [{"procedureId": "SDS-1.1.a", "evidenceIds": [two, "evidence-9"]}],
         "facts": [{"source": message, "quote": "evidence-1"}],  # words stay words
         "toolRequests": [{"tool": "get_evidence", "arguments": {"evidenceId": one}}],
     }

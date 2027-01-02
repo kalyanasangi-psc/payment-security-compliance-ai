@@ -120,6 +120,15 @@ FindingStatus = Literal[
 ]
 
 
+class ProcedureJudgement(_Strict):
+    """What the evidence shows about one testing procedure of the requirement."""
+
+    procedureId: Identifier
+    result: Literal["met", "not_met", "not_shown"]
+    evidenceIds: list[Uuid] = Field(default_factory=list, max_length=5)
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class SaveDraftFindingInput(_Strict):
     requirementId: Identifier
     proposedStatus: FindingStatus
@@ -127,6 +136,7 @@ class SaveDraftFindingInput(_Strict):
     citations: list[Citation] = Field(max_length=20)
     quotes: list[Quote] | None = Field(default=None, max_length=20)
     evidenceRead: list[EvidenceRead] | None = Field(default=None, max_length=20)
+    procedures: list[ProcedureJudgement] | None = Field(default=None, max_length=50)
 
 
 Fact = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]

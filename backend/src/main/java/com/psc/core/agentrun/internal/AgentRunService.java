@@ -7,6 +7,7 @@ import com.psc.core.agentrun.internal.persistence.AgentRunStore.OwedCancel;
 import com.psc.core.agentrun.internal.persistence.AgentRunStore.Run;
 import com.psc.core.agentrun.internal.persistence.AiRecordStore;
 import com.psc.core.agentrun.internal.persistence.AiRecordStore.Usage;
+import com.psc.core.agentrun.internal.persistence.RunBatchStore;
 import com.psc.core.audit.AuditLog;
 import com.psc.core.audit.AuditOutcome;
 import com.psc.core.commercial.Quota;
@@ -70,6 +71,8 @@ class AgentRunService {
   private final AuditLog audit;
   private final TransactionTemplate independent;
   private final RunInput inputs;
+  private final RunBatches batches;
+  private final RunBatchStore batchStore;
   private final AiRecordStore records;
   private final Quotas quotas;
   private final AiCostMeter cost;
@@ -88,6 +91,8 @@ class AgentRunService {
       AuditLog audit,
       PlatformTransactionManager transactionManager,
       RunInput inputs,
+      RunBatches batches,
+      RunBatchStore batchStore,
       AiRecordStore records,
       Quotas quotas,
       AiCostMeter cost,
@@ -104,6 +109,8 @@ class AgentRunService {
     this.runtime = runtime;
     this.audit = audit;
     this.inputs = inputs;
+    this.batches = batches;
+    this.batchStore = batchStore;
     this.records = records;
     this.quotas = quotas;
     this.cost = cost;
@@ -193,6 +200,10 @@ class AgentRunService {
             requirementId,
             me,
             membership));
+    List<String> batch = batches.next(graph, version.versionId());
+    if (!batch.isEmpty()) {
+      batchStore.insert(runId, version.versionId(), batch);
+    }
     Run created = store.byId(runId).orElseThrow();
     OboToken token =
         mint(
@@ -206,7 +217,7 @@ class AgentRunService {
             created.segmentEndsAt().toInstant());
     // Identifiers only (INTERNAL_TOOL_CONTRACTS.md §5); evidence ids for Validation & Gaps.
     // Truncation is audited: a run that was not given all current evidence is visible (1.6b M1).
-    RunInput.Prepared prepared = inputs.forStart(graph, version, requirementId);
+    RunInput.Prepared prepared = inputs.forStart(graph, version, requirementId, batch);
     Map<String, String> input = prepared.input();
     Map<String, String> started = new LinkedHashMap<>(prepared.audit());
     started.put("graph", graph.code());

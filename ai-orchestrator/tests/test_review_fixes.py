@@ -172,13 +172,13 @@ def test_core_run_quota_interrupts_without_advancing() -> None:
     harness = Harness(world)
     try:
         run = world.core.create_run(world.a.version, "validation_gaps", world.a.manager)
-        run.calls = 497  # three calls left at Core
+        run.calls = 487  # three calls left at Core, and the ones kept for the end
         harness.manager.start(
-            run.thread_id, "validation_gaps", "0.3.0", world.a.version.version_id, {}, world.core.mint(run)
+            run.thread_id, "validation_gaps", "0.4.0", world.a.version.version_id, {}, world.core.mint(run)
         )
         handle = harness.manager.wait(run.thread_id)
         assert handle.status == "interrupted" and handle.last_code == "CORE_QUOTA"
-        state = harness.manager._compiled[("validation_gaps", "0.3.0")].get_state(
+        state = harness.manager._compiled[("validation_gaps", "0.4.0")].get_state(
             harness.manager._config(handle, handle.segment)
         )  # noqa: SLF001
         assert state.values["cursor"]["position"] < len(state.values["cursor"]["requirementBatch"])
@@ -576,7 +576,7 @@ def test_malformed_truncation_input_refuses_the_start(values: dict[str, str]) ->
             harness.manager.start(
                 run.thread_id,
                 "validation_gaps",
-                "0.3.0",
+                "0.4.0",
                 world.a.version.version_id,
                 values,
                 world.core.mint(run),

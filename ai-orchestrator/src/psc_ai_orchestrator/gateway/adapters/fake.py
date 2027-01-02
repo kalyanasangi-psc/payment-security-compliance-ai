@@ -194,6 +194,8 @@ class FakeLlm:
             raw = self._obey(answer, task, inputs, blocks)
             if raw is not None:
                 return raw
+        if task == "draft_finding" and "procedures" not in answer:
+            answer["procedures"] = self._procedures(answer, blocks)
         return json.dumps(answer)
 
     def _draft(self, blocks: list[tuple[str, str, object]]) -> dict[str, Any]:
@@ -241,6 +243,28 @@ class FakeLlm:
             "evidenceDates": dates,
             "measure": None if status == "satisfied" or not evidence else dict(_MEASURE),
         }
+
+    @staticmethod
+    def _procedures(answer: dict[str, Any], blocks: list[tuple[str, str, object]]) -> list[dict[str, Any]]:
+        """Every testing procedure, judged so that it fits the proposed status."""
+        requirement = next(
+            (c for label, _, c in blocks if label == "requirement" and isinstance(c, dict)), {}
+        )
+        evidence = [
+            str(c["evidenceId"])
+            for label, _, c in blocks
+            if label == "evidence" and isinstance(c, dict) and "evidenceId" in c
+        ][:5]
+        result = {"satisfied": "met", "not_satisfied": "not_met"}.get(str(answer.get("proposedStatus")))
+        return [
+            {
+                "procedureId": p["procedureId"],
+                "result": result if result and evidence else "not_shown",
+                "evidenceIds": evidence if result else [],
+                "reason": "Compared with the cited records.",
+            }
+            for p in requirement.get("testingProcedures", [])
+        ]
 
     @staticmethod
     def _texts(blocks: list[tuple[str, str, object]]) -> dict[str, list[str]]:

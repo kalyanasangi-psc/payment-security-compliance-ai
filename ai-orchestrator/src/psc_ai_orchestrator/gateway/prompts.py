@@ -26,7 +26,7 @@ SYSTEM_PROMPTS: dict[str, str] = {
 }
 INSTRUCTIONS: dict[str, str] = {
     "discovery_task": "1.1.0",
-    "draft_finding_task": "2.1.0",
+    "draft_finding_task": "2.2.0",
     "justification_task": "1.0.0",
     "repair": "1.0.0",
     "verification_task": "2.0.0",
@@ -36,8 +36,8 @@ INSTRUCTIONS: dict[str, str] = {
 # prompt change is a reviewed release that updates this table (and its regression evidence).
 PINNED_DIGESTS: dict[str, str] = {
     "instructions/discovery_task@1.1.0": "d0e868beb1cbcbabaed98cd1947e8df5a8fb7d10fc10957180d782dfc151bdaf",
-    "instructions/draft_finding_task@2.1.0": (
-        "d8851d2ae0d5e8ded33756aec87db2a61e30157e5fd478a5315e4afd3189e86c"
+    "instructions/draft_finding_task@2.2.0": (
+        "72944a8113582e628ea1e3c82110989bcbee7586a807aa11e1f13d37834d00e9"
     ),
     "instructions/justification_task@1.0.0": (
         "2e68d55f85b5fb97925ae6bba454cd3d4f7a361edd0661eb96643bee56bed9ef"

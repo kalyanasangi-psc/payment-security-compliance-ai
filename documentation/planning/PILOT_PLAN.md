@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Approved 2027-01-01** by the product owner with five conditions (§2). P1 and P2 are released for implementation |
+| Status | **Approved 2027-01-01** by the product owner with five conditions (§2). P1 and P2 are finished (2027-01-02). P3 is released since 2027-01-02, with simulated AI only |
 | Backlog items | [`COVERAGE_ASSESSMENT.md`](../review/COVERAGE_ASSESSMENT.md) §7 |
 | Paused | AWS; paid AI calls |
 
@@ -54,6 +54,19 @@ About 3 hours of Claude Code's time per pull request. At most two streams at a t
 | 4 | Drafts are marked and never count as evidence | Done |
 | 5 | All 16 counters are shown and agree with the catalogue | Done |
 | 6 | A missing requirement or procedure is an error and blocks completion | Done |
+
+| # | P3 is finished when | State |
+|---|---|---|
+| 1 | A person switches "AI-led" on for an assessment (off by default) and off again. Core then starts the steps in order; scope, "not applicable", test permission, critical results, acceptance and completion stay with people | Open |
+| 2 | Every requirement and every testing procedure is accounted for: judged, left to a person with its reason, or not applicable. The numbers add up to the catalogue, also for the large invented standard (230 assessable requirements) | Open |
+| 3 | After a crash of the AI service or of Core the assessment goes on by itself, without a second proposal for the same requirement | Open |
+| 4 | No run stops at its limit of 500 tool calls because of the size of the standard | Open |
+| 5 | Every conclusive result of the AI gets a second opinion by itself. It never replaces the confirmation by a person | Open |
+| 6 | The AI proposes evidence and tests from the plan and the catalogue; it starts no test | Open |
+| 7 | Contradictions between answers are found across requirements, and one view shows how a result came about | Open |
+| 8 | A report draft exists: results only from the data, text of the AI marked as such and checked | Open |
+| 9 | The assessment pauses at the cost limit and says why it waits | Open |
+| 10 | The invented company goes from documents to the report draft with simulated AI, where people only decide. The thresholds of NFR-AIQ-01 to 12 are measured on it, NFR-AIQ-13 is reported. The quality of a real model stays unproven until a paid run is approved | Open |
 
 Each milestone also needs: CI green, no open critical or high finding, an independent Codex review, and a walk through the new screens.
 

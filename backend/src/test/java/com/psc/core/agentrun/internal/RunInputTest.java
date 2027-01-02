@@ -169,6 +169,13 @@ class RunInputTest {
         .containsEntry("inputTruncated", "false")
         .doesNotContainKey(RunInput.EVIDENCE_IDS);
 
+    // A part of the standard brings only the evidence of its own requirements.
+    Map<String, String> part =
+        input().forStart(Graph.VALIDATION_GAPS, VERSION, null, List.of("R-4", "R-5")).input();
+    assertThat(part).containsEntry(RunInput.REQUIREMENT_IDS, "R-4,R-5");
+    assertThat(text(part).split(","))
+        .containsExactlyInAnyOrder(conditional.toString(), shared.toString());
+
     assertThat(input().forStart(Graph.SCOPING_APPLICABILITY, VERSION, null).input()).isEmpty();
     assertThat(input().forStart(Graph.VERIFICATION, VERSION, "R-1").input())
         .containsOnly(

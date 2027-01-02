@@ -36,6 +36,9 @@ class RunInput {
 
   static final String EVIDENCE_IDS = "evidenceIds";
 
+  /** The part of the standard the run is for, comma-separated; absent: all of it. */
+  static final String REQUIREMENT_IDS = "requirementIds";
+
   /**
    * Requirements of the batch whose current evidence did not fit the total cap: comma-separated
    * requirement ids in plan order. The AI service must not propose a status for them; it requests
@@ -127,8 +130,18 @@ class RunInput {
   /** The start input of a run of {@code graph}; {@code requirementId} only for verification. */
   @Transactional(propagation = Propagation.MANDATORY)
   Prepared forStart(Graph graph, VersionContext version, String requirementId) {
+    return forStart(graph, version, requirementId, List.of());
+  }
+
+  /** As above for a part of the standard ({@link RunBatches}); an empty list means all of it. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  Prepared forStart(Graph graph, VersionContext version, String requirementId, List<String> batch) {
     Map<String, String> input = new LinkedHashMap<>();
     Map<String, String> audit = new LinkedHashMap<>();
+    if (!batch.isEmpty()) {
+      input.put(REQUIREMENT_IDS, String.join(",", batch));
+      audit.put("inputBatch", String.valueOf(batch.size()));
+    }
     if (requirementId != null) {
       input.put("requirementId", requirementId);
     }
@@ -177,7 +190,7 @@ class RunInput {
       audit.put("inputTruncated", String.valueOf(cut));
     }
     if (graph == Graph.VALIDATION_GAPS) {
-      Selection selection = evidenceFor(version);
+      Selection selection = evidenceFor(version, batch);
       if (!selection.ids().isEmpty()) {
         input.put(
             EVIDENCE_IDS, String.join(",", selection.ids().stream().map(UUID::toString).toList()));
@@ -216,12 +229,17 @@ class RunInput {
    */
   @Transactional(propagation = Propagation.MANDATORY)
   Selection evidenceFor(VersionContext version) {
+    return evidenceFor(version, List.of());
+  }
+
+  private Selection evidenceFor(VersionContext version, List<String> batch) {
     Set<UUID> chosen = new LinkedHashSet<>();
     List<String> cut = new ArrayList<>();
     int requirements = 0;
     boolean truncated = false;
     for (Map<String, Object> row : statuses.export(version.versionId(), version.versionNo())) {
-      if (!VALIDATED.contains(String.valueOf(row.get("applicability")))) {
+      if (!VALIDATED.contains(String.valueOf(row.get("applicability")))
+          || !batch.isEmpty() && !batch.contains(String.valueOf(row.get("requirementId")))) {
         continue;
       }
       if (requirements >= MAX_REQUIREMENTS) {

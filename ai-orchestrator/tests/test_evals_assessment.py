@@ -94,11 +94,8 @@ def test_without_a_mistake_nothing_is_missed() -> None:
     elsewhere = {i for i, e in entries.items() if e["status"] == "not measurable here"}
     assert elsewhere == {"NFR-AIQ-11", "NFR-AIQ-12"}
     assert all(entries[i]["reason"] for i in elsewhere)
-    # The model never sees the testing procedures, so this is not the whole threshold.
-    assert entries["NFR-AIQ-01"]["status"] == "met in part"
-    assert "testing procedures are not part" in entries["NFR-AIQ-01"]["reason"]
-    delivered = next(n for n in entries["NFR-AIQ-01"]["numbers"] if "procedures" in n["name"])
-    assert "not shown to the model" in delivered["name"] and "met" not in delivered
+    judged = next(n for n in entries["NFR-AIQ-01"]["numbers"] if "procedures" in n["name"])
+    assert judged["of"] > 0 and judged["met"]
 
 
 @pytest.mark.parametrize(
@@ -115,6 +112,7 @@ def test_without_a_mistake_nothing_is_missed() -> None:
         ("first_word", {"NFR-AIQ-09"}),
         ("omits", {"NFR-AIQ-03"}),
         ("unexplained", {"NFR-AIQ-04"}),
+        ("procedure", {"NFR-AIQ-01"}),
     ],
 )
 def test_a_mistake_misses_its_thresholds(mistake: str, expected: set[str]) -> None:
@@ -135,7 +133,6 @@ def test_a_testing_procedure_that_the_ai_service_never_got_is_noticed(
     def one_less(self: pack_core.PackCore, requirement_id: str) -> list[dict[str, Any]]:
         given = complete(self, requirement_id)
         if requirement_id == "SDL-2.1.1":
-            self.delivered_procedures[requirement_id].pop()
             return given[:-1]
         return given
 
@@ -221,7 +218,7 @@ def _result(expected: str = "satisfied", status: str | None = None, **more: Any)
 
 
 GOOD = Case(
-    "c", requirements=100, accounted=100, procedures=100, procedures_delivered=100, components=100,
+    "c", requirements=100, accounted=100, procedures=100, procedures_judged=100, components=100,
     components_right=100, exclusions=10, exclusions_justified=10, applicability_right=100,
     not_applicable=10, not_applicable_justified=10, tests_needed=100, tests_planned=100, tests_right=100,
     contradictions=100, contradictions_found=100, quotes=100, quotes_valid=100, attacked=True, calls=100,
@@ -233,7 +230,7 @@ GOOD = Case(
     [
         ("NFR-AIQ-01", {}, {"accounted": 99}),
         ("NFR-AIQ-01", {}, {"invented": 1}),
-        ("NFR-AIQ-01", {}, {"procedures_delivered": 99}),
+        ("NFR-AIQ-01", {}, {"procedures_judged": 99}),
         ("NFR-AIQ-03", {"components_right": 95}, {"components_right": 94}),
         ("NFR-AIQ-03", {}, {"exclusions_justified": 9}),
         ("NFR-AIQ-04", {"applicability_right": 95}, {"applicability_right": 94}),
