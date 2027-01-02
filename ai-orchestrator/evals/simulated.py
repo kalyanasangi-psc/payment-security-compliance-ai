@@ -32,6 +32,7 @@ class SimulatedModel:
     - reading what the customer said: ``facts``, ``first_word``, ``omits`` (says nothing of a component with
       an unknown answer)
     - explaining a result of the rules: ``unexplained``
+    - suggesting tests: ``plans`` (exactly those nobody needs)
     """
 
     model_id = MODEL
@@ -58,6 +59,16 @@ class SimulatedModel:
             out = self._read(blocks)
         elif task == "Justification":
             out = {"justification": JUSTIFICATION, "doubtful": self.mistake == "unexplained"}
+        elif task == "PlanningNotes":
+            plan = next(c for label, c in blocks if label == "plan")
+            wrong = self.mistake == "plans"
+            out = {
+                "tests": [
+                    {"testId": t["testId"], "reason": "The rules ask for it."}
+                    for t in plan["tests"]
+                    if t["needed"] != wrong
+                ]
+            }
         else:
             evidence = [c for label, c in blocks if label == "evidence"]
             rid = next(c for label, c in blocks if label == "requirement")["requirementId"]

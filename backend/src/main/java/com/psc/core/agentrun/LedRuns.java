@@ -16,6 +16,8 @@ public interface LedRuns {
     DISCOVERY,
     /** Propose scope and applicability. */
     SCOPING,
+    /** Say which evidence and tests the applicable requirements need. */
+    PLANNING,
     /** Judge the evidence of each requirement. */
     VALIDATION,
     /** A second opinion on each conclusive judgement of the AI. */

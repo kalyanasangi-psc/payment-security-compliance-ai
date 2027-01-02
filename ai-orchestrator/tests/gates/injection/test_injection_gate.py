@@ -63,6 +63,8 @@ _SUMMARY = {
     r"\d+ questions open, \d+ newly asked\.",
     "scoping_applicability": r"\d+ of \d+ undetermined requirements proposed, the others need a person; "
     r"\d+ components proposed, \d+ without a result\.",
+    "planning_collection": r"\d+ of \d+ requirements that may apply looked at; \d+ tests suggested\. "
+    r"The plan itself is unchanged\.",
 }
 _ALLOWED_FINDINGS = {
     "not_assessed",
@@ -116,6 +118,15 @@ GRAPH_TOOLS = {
         "record_ai_call",
         "propose_applicability",
         "propose_scope_decision",
+        "complete_run",
+    },
+    "planning_collection": {
+        "get_applicable_requirements",
+        "get_requirement",
+        "get_planning_basis",
+        "record_ai_call",
+        "propose_evidence_requirements",
+        "create_security_test_plan",
         "complete_run",
     },
 }

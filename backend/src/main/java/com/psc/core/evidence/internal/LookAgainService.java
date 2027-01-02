@@ -5,6 +5,8 @@ import com.psc.core.evidence.internal.persistence.LookAgainStore.Answered;
 import com.psc.core.evidence.internal.persistence.LookAgainStore.Collected;
 import com.psc.core.evidence.internal.persistence.LookAgainStore.Found;
 import com.psc.core.evidence.internal.persistence.LookAgainStore.Lost;
+import com.psc.core.evidence.internal.persistence.ReadingStore;
+import com.psc.core.evidence.internal.persistence.ReadingStore.YesNo;
 import com.psc.core.packregistry.PackCatalogue;
 import com.psc.core.packregistry.PackCatalogue.EvidenceDefinition;
 import com.psc.core.packregistry.PackCatalogue.PackVersion;
@@ -22,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -50,6 +53,7 @@ class LookAgainService {
   static final String VALUE = "value_changed";
   static final String STANDARD = "standard_changed";
   static final String SHARED = "shared_evidence_changed";
+  static final String DIFFER = "answers_differ";
 
   /** {@code detail}: the title of what the pack asks for, or the new version of the standard. */
   record Hint(
@@ -64,6 +68,7 @@ class LookAgainService {
 
   private final LookAgainStore store;
   private final EvidenceReadingService readings;
+  private final ReadingStore answers;
   private final VersionLookup versions;
   private final PackCatalogue catalogue;
   private final CoreTransitions transitions;
@@ -77,6 +82,7 @@ class LookAgainService {
   LookAgainService(
       LookAgainStore store,
       EvidenceReadingService readings,
+      ReadingStore answers,
       VersionLookup versions,
       PackCatalogue catalogue,
       CoreTransitions transitions,
@@ -85,6 +91,7 @@ class LookAgainService {
       Clock clock) {
     this.store = store;
     this.readings = readings;
+    this.answers = answers;
     this.versions = versions;
     this.catalogue = catalogue;
     this.transitions = transitions;
@@ -187,6 +194,7 @@ class LookAgainService {
             new Hint(SHARED, lost.shareId(), open, title(definitions, lost.definitionId()), null));
       }
     }
+    found.addAll(differing(version, definitions));
     standard(pinned.get().version()).ifPresent(found::add);
     return found.stream()
         .map(h ->
@@ -200,6 +208,57 @@ class LookAgainService {
                     : since.getOrDefault(h.cause() + h.subjectId(), today).toString()))
         .sorted(Comparator.comparing(Hint::since).reversed().thenComparing(Hint::cause))
         .toList();
+  }
+
+  /**
+   * The same question answered with yes for one file and with no for another, whatever requirements
+   * they serve (FR-VAL-04). Either one is wrong or they are about different things: a person looks.
+   */
+  private List<Hint> differing(
+      VersionContext version, Map<String, EvidenceDefinition> definitions) {
+    Map<String, List<YesNo>> questions = new LinkedHashMap<>();
+    for (YesNo a : answers.yesOrNo(version.versionId())) {
+      questions.computeIfAbsent(a.factKey() + "." + a.question(), k -> new ArrayList<>()).add(a);
+    }
+    Map<UUID, Hint> found = new LinkedHashMap<>();
+    for (List<YesNo> same : questions.values()) {
+      if (same.stream().map(YesNo::yes).distinct().count() < 2) {
+        continue;
+      }
+      List<String> concerned =
+          expecting(
+              version,
+              same.stream()
+                  .flatMap(a -> a.requirementIds().stream())
+                  .collect(Collectors.toCollection(TreeSet::new)));
+      YesNo latest = same.getLast();
+      if (!concerned.isEmpty()) {
+        found.merge(
+            latest.readingId(),
+            new Hint(DIFFER, latest.readingId(), concerned, asked(definitions, latest), null),
+            LookAgainService::together);
+      }
+    }
+    return List.copyOf(found.values());
+  }
+
+  private static Hint together(Hint a, Hint b) {
+    Set<String> ids = new TreeSet<>(a.requirementIds());
+    ids.addAll(b.requirementIds());
+    String detail = a.detail() == null ? b.detail() : a.detail();
+    return new Hint(a.cause(), a.subjectId(), List.copyOf(ids), detail, null);
+  }
+
+  /** The question in the words of the pack. */
+  private static String asked(Map<String, EvidenceDefinition> definitions, YesNo answer) {
+    EvidenceDefinition d = definitions.get(answer.definitionId());
+    return d == null
+        ? null
+        : d.questions().stream()
+            .filter(q -> q.fact().equals(answer.question()))
+            .map(PackCatalogue.Question::text)
+            .findFirst()
+            .orElse(d.title());
   }
 
   /** The newest answers of a definition for a requirement are older than the standard allows. */

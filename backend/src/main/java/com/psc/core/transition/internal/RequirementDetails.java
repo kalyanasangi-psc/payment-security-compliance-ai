@@ -7,6 +7,7 @@ import com.psc.core.shared.security.TenantContext;
 import com.psc.core.shared.security.TenantContextHolder;
 import com.psc.core.shared.web.ApiException;
 import com.psc.core.transition.Dimension;
+import com.psc.core.transition.RulePreviews;
 import com.psc.core.transition.VersionLookup.VersionContext;
 import com.psc.core.transition.internal.persistence.StatusStore;
 import com.psc.core.transition.internal.persistence.StatusStore.ProposalRow;
@@ -67,12 +68,14 @@ class RequirementDetails {
       String title,
       String text,
       List<PackCatalogue.Procedure> procedures,
+      List<RulePreviews.Preview> rules,
       List<ProposalView> proposals,
       List<ChangeView> changes) {
 
     View {
       status = java.util.Collections.unmodifiableMap(status);
       procedures = List.copyOf(procedures);
+      rules = List.copyOf(rules);
       proposals = List.copyOf(proposals);
       changes = List.copyOf(changes);
     }
@@ -81,12 +84,19 @@ class RequirementDetails {
   private final StatusStore store;
   private final PackCatalogue catalogue;
   private final Members members;
+  private final RulePreviews rules;
   private final JsonMapper json;
 
-  RequirementDetails(StatusStore store, PackCatalogue catalogue, Members members, JsonMapper json) {
+  RequirementDetails(
+      StatusStore store,
+      PackCatalogue catalogue,
+      Members members,
+      RulePreviews rules,
+      JsonMapper json) {
     this.store = store;
     this.catalogue = catalogue;
     this.members = members;
+    this.rules = rules;
     this.json = json;
   }
 
@@ -115,6 +125,7 @@ class RequirementDetails {
         requirement.shortTitle(),
         catalogue.permittedText(version.packVersionId(), requirementId).orElse(null),
         requirement.procedures(),
+        rules.preview(version, requirementId, Set.of()),
         proposals.stream()
             .map(p ->
                 new ProposalView(

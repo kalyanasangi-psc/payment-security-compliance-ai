@@ -45,6 +45,9 @@ class ToolCatalog {
           "save_customer_facts",
           "propose_architecture_version",
           "ask_clarification",
+          "get_planning_basis",
+          "propose_evidence_requirements",
+          "create_security_test_plan",
           "post_assistant_message",
           "complete_run");
 

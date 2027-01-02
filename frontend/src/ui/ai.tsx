@@ -154,6 +154,32 @@ export function AiOpinions({ of, names = {} }: { of: Loaded<Schemas["AiResultLis
   );
 }
 
+/** What the AI would collect and test. Remarks: nothing is planned, asked for or started by them. */
+export function AiPlan({ items }: { items: AiResult[] }) {
+  const evidence = items.find((i) => i.kind === "evidence_plan")?.content.items ?? [];
+  const tests = items.find((i) => i.kind === "test_plan")?.content.tests ?? [];
+  if (evidence.length === 0 && tests.length === 0) return null;
+  return (
+    <section className="panel ai" aria-labelledby="ai-plan">
+      <h2 id="ai-plan">What the AI would collect and test</h2>
+      <p>Written by an AI. It plans nothing, asks nobody and starts no test.</p>
+      <ul>
+        {evidence.map((e) => (
+          <li key={e.definitionId}>
+            Evidence {e.definitionId}
+            {e.components.length > 0 && ` from ${e.components.join(", ")}`}. <span className="written">{e.reason}</span>
+          </li>
+        ))}
+        {tests.map((t) => (
+          <li key={t.testId}>
+            Test {t.testId}. <span className="written">{t.reason}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 const when = (r: AiResult) =>
   `${new Date(r.createdAt).toLocaleString()}, in a run ${r.startedByMe ? "you started; somebody else has to accept it" : "a colleague started"}.`;
 

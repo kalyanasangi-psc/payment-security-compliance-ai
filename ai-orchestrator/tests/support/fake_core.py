@@ -361,6 +361,7 @@ class Version:
     messages: list[Message] = field(default_factory=list)
     facts: list[CustomerFact] = field(default_factory=list)
     guidance: list[dict[str, Any]] = field(default_factory=list)
+    systems: list[dict[str, str]] = field(default_factory=list)  # name and type, confirmed by a person
     architecture: dict[str, Any] | None = None  # proposed by the AI, waits for a person
 
 
@@ -1033,6 +1034,30 @@ class FakeCore:
     def procedures(self, requirement_id: str) -> list[dict[str, Any]]:
         return [{"procedureId": f"{requirement_id}.a", "procedureTypes": ["examine"]}]
 
+    def planned_evidence(self, version: Version, requirement_id: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "definitionId": d["definitionId"],
+                "evidenceType": "document",
+                "targetComponentTypes": ["application", "database"],
+                "methods": ["examine"],
+                "state": "needed",
+            }
+            for d in version.catalogue[requirement_id]["evidenceDefinitions"]
+        ]
+
+    def tests_of(self, version: Version, requirement_id: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "testId": f"{requirement_id}-T{i}",
+                "objective": f"Shows whether {requirement_id} works",
+                "methodology": "Read a page of the practice target",
+                "needed": i == 1,
+                "available": True,
+            }
+            for i in (1, 2)
+        ]
+
     def scope_result(self, version: Version, component: str) -> str:
         value = self.known(version, "component.stores_demo_data", component)["value"]
         return "undetermined" if value is None else "in_scope" if value else "investigate"
@@ -1221,6 +1246,11 @@ class FakeCore:
             status.applicability = resulting
         status.set_by = "ai"
         return {"verdict": verdict, "resultingValue": resulting, "reviewId": review_id, "violations": []}
+
+    @staticmethod
+    def _fits(evidence: dict[str, Any], component_type: str) -> bool:
+        wanted = evidence["targetComponentTypes"]
+        return not wanted or component_type in wanted
 
     def _keep(self, run: Run, kind: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """A suggestion: stored, open, and without any effect on the assessment."""
@@ -1437,6 +1467,37 @@ class FakeCore:
             if "evidenceDate" in a:
                 self._located(a["evidenceId"], a["evidenceDate"]["quote"])
             return PLATFORM, self._keep(run, "answers", a)
+        if tool == "get_planning_basis":
+            rid = self._tracked(version, a["requirementId"])
+            evidence = self.planned_evidence(version, rid)
+            return UNTRUSTED, {
+                "evidence": evidence,
+                "tests": self.tests_of(version, rid),
+                "components": [c for c in version.systems if any(self._fits(e, c["type"]) for e in evidence)],
+            }
+        if tool == "propose_evidence_requirements":
+            rid = self._tracked(version, a["requirementId"])
+            planned = {e["definitionId"]: e for e in self.planned_evidence(version, rid)}
+            types = {c["name"]: c["type"] for c in version.systems}
+            for item in a["items"]:
+                e = planned.pop(item["definitionId"], None)
+                if e is None:
+                    raise _rejected("EVIDENCE_NOT_PLANNED", "not in the plan")
+                if any(c not in types or not self._fits(e, types[c]) for c in item["components"]):
+                    raise _rejected("COMPONENT_UNKNOWN", "not in the architecture")
+                self._text(item["reason"])
+                self.stored_texts.append(item["reason"])
+            return PLATFORM, self._keep(run, "evidence_plan", a)
+        if tool == "create_security_test_plan":
+            rid = self._tracked(version, a["requirementId"])
+            known = {t["testId"] for t in self.tests_of(version, rid)}
+            for test in a["tests"]:
+                if test["testId"] not in known:
+                    raise _rejected("TEST_UNKNOWN", "not a test of the pack")
+                known.remove(test["testId"])
+                self._text(test["reason"])
+                self.stored_texts.append(test["reason"])
+            return PLATFORM, self._keep(run, "test_plan", a)
         if tool == "propose_remediation":
             self._text(a["recommendation"])
             self._text(a["securityImpact"])

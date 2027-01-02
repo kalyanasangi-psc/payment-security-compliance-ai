@@ -64,6 +64,7 @@ const requirement = () => ({
   text: "Keys are reviewed.",
   procedures: [],
   proposals: [],
+  rules: [],
   changes: [],
 });
 const NOTES = "/assessments/a-1/assessor-notes";

@@ -85,6 +85,8 @@ function why(h: Hint): string {
       return `${detail === "" ? "Evidence" : detail}: the connected system now says something else.`;
     case "standard_changed":
       return `There is version ${detail} of the standard, and it changes these requirements.`;
+    case "answers_differ":
+      return `“${detail}” Different evidence answers this differently.`;
     case "shared_evidence_changed":
       return `${detail === "" ? "Shared evidence" : detail}: replaced or withdrawn after it was accepted here.`;
   }

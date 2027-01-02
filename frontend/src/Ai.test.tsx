@@ -115,6 +115,7 @@ const DETAIL = {
       text: null,
       procedures: [],
       proposals: [],
+      rules: [],
       changes: [],
     },
   },

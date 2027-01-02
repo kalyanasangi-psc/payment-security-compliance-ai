@@ -108,6 +108,17 @@ public class RunBatchStore {
   }
 
   /**
+   * The same for the evidence plan: a run that saw a requirement says so, also without a remark.
+   */
+  public List<Progress> planning(UUID versionId) {
+    return progress(
+        versionId,
+        "planning_collection",
+        "SELECT NULL::timestamptz",
+        SAID + " AND t.tool = 'propose_evidence_requirements')");
+  }
+
+  /**
    * Requirements whose latest result is a conclusion of the AI without a second opinion, apart from
    * those that two runs already tried to give one, and those that one is running for.
    */

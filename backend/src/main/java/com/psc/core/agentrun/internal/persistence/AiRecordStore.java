@@ -142,7 +142,8 @@ public class AiRecordStore {
                 + "     AND m.evidence_version_id = s.evidence_version_id"
                 + "     AND m.version_id = s.version_id AND m.requirement_id = :r))"
                 + " OR (s.requirement_id = :r AND s.kind = 'measure' AND s.status = 'open')"
-                + " OR (s.requirement_id = :r AND s.kind IN ('judgement', 'second_opinion')"
+                + " OR (s.requirement_id = :r AND s.kind IN ('judgement', 'second_opinion',"
+                + "     'evidence_plan', 'test_plan')"
                 + "   AND NOT EXISTS (SELECT 1 FROM ai_suggestion l WHERE l.tenant_id = s.tenant_id"
                 + "     AND l.version_id = s.version_id AND l.requirement_id = s.requirement_id"
                 + "     AND l.kind = s.kind AND l.seq > s.seq))) ORDER BY s.seq DESC LIMIT 200")

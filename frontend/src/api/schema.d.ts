@@ -945,7 +945,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description What the AI said about a requirement: open suggestions for its current evidence and for a measure, and its latest judgement and second opinion. Written by an AI and shown as plain text; none of it counts until a person decides. Every quote was looked up in the evidence by Core. */
+        /** @description What the AI said about a requirement: open suggestions for its current evidence and for a measure, and its latest judgement, second opinion and remarks on the evidence and tests to plan. Written by an AI and shown as plain text; none of it counts until a person decides. Every quote was looked up in the evidence by Core. */
         get: operations["listAiResults"];
         put?: never;
         post?: never;
@@ -3464,7 +3464,7 @@ export interface components {
                 /** Format: uuid */
                 suggestionId: string;
                 /** @enum {unknown} */
-                kind: "answers" | "measure" | "judgement" | "second_opinion";
+                kind: "answers" | "measure" | "judgement" | "second_opinion" | "evidence_plan" | "test_plan";
                 requirementId: components["schemas"]["identifier"];
                 /**
                  * Format: uuid
@@ -3473,8 +3473,19 @@ export interface components {
                 evidenceId: string | null;
                 evidenceVersion: number | null;
                 definitionId: string | null;
-                /** @description Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes, evidence read, guidance it cites); second_opinion (outcome, finding it is about, reasons, quotes, evidence read). */
+                /** @description Per kind: answers (answers, evidenceDate); measure (recommendation, securityImpact, priority); judgement (proposedStatus, rationale, verdict, resultingValue, quotes, evidence read, guidance it cites); second_opinion (outcome, finding it is about, reasons, quotes, evidence read); evidence_plan (items); test_plan (tests). The last two are remarks: they change no plan and start no test. */
                 content: {
+                    /** @description Components the planned evidence can come from */
+                    items?: {
+                        definitionId: string;
+                        components: string[];
+                        reason: string;
+                    }[];
+                    /** @description Tests of the pack the AI would plan */
+                    tests?: {
+                        testId: string;
+                        reason: string;
+                    }[];
                     answers?: {
                         fact: string;
                         value: boolean | number;
@@ -3708,14 +3719,14 @@ export interface components {
         LookAgainList: {
             items: {
                 /** @enum {unknown} */
-                cause: "evidence_expired" | "value_changed" | "standard_changed" | "shared_evidence_changed";
+                cause: "evidence_expired" | "value_changed" | "standard_changed" | "shared_evidence_changed" | "answers_differ";
                 /**
                  * Format: uuid
-                 * @description The answers that expired
+                 * @description The answers that expired or differ from others, the collected evidence version, the new pack version or the offer.
                  */
                 subjectId: string;
                 requirementIds: components["schemas"]["identifier"][];
-                /** @description The title of the evidence or the new version of the standard. */
+                /** @description The title of the evidence, the question answered differently, or the new version of the standard. */
                 detail: string | null;
                 /** Format: date */
                 since: string;
@@ -4721,6 +4732,16 @@ export interface components {
             procedures: {
                 procedureId: string;
                 procedureTypes: string[];
+            }[];
+            /** @description What the pack's fixed rules say now of the facts and answers people gave. They decide nothing alone. */
+            rules: {
+                ruleId: string;
+                ruleVersion: string;
+                ruleType: string;
+                /** @description The outcome of the rule, or not_evaluable. */
+                result: string;
+                /** @description Why the answers support no outcome. */
+                reason: string | null;
             }[];
             proposals: {
                 /** Format: uuid */

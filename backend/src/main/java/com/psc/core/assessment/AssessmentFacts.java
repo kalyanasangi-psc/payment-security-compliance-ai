@@ -5,7 +5,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * What a report says about an assessment version, for the reporting module. Tenant-scoped (RLS);
+ * What a report says about an assessment version, and what it rests on. Tenant-scoped (RLS);
  * callers check the product.
  */
 public interface AssessmentFacts {
@@ -66,4 +66,7 @@ public interface AssessmentFacts {
   }
 
   Optional<Facts> facts(UUID versionId);
+
+  /** The confirmed architecture version it rests on; none before its profile is fixed. */
+  Optional<UUID> architecture(UUID versionId);
 }

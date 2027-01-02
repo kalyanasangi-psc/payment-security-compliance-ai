@@ -140,7 +140,7 @@ class LedRunsService implements LedRuns {
           batchStore.unread(version.versionId(), RunBatches.TRIES)
               ? start(assessmentId, graph, null, List.of())
               : nothing(active);
-      case SCOPING, VALIDATION -> {
+      case SCOPING, PLANNING, VALIDATION -> {
         List<String> due = batches.due(graph, version.versionId());
         // Also without an open requirement: the same run looks at the components.
         boolean components =
@@ -183,6 +183,7 @@ class LedRunsService implements LedRuns {
     return switch (work) {
       case DISCOVERY -> Graph.DISCOVERY;
       case SCOPING -> Graph.SCOPING_APPLICABILITY;
+      case PLANNING -> Graph.PLANNING_COLLECTION;
       case VALIDATION -> Graph.VALIDATION_GAPS;
       case SECOND_OPINION -> Graph.VERIFICATION;
     };

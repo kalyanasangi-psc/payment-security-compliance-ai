@@ -81,7 +81,7 @@ class LeadSteps {
       case "scoping" -> ai(v, Work.SCOPING, () -> move(v, "scope_review"));
       case "scope_review" -> move(v, "applicability");
       case "applicability" -> ai(v, Work.SCOPING, () -> applicable(v));
-      case "planning" -> askOr(v, () -> move(v, "collection"));
+      case "planning" -> ai(v, Work.PLANNING, () -> askOr(v, () -> move(v, "collection")));
       case "collection" -> askOr(v, () -> collected(v));
       case "testing_authorization" -> move(v, "pending_test_results");
       case "pending_test_results" -> move(v, "validation");

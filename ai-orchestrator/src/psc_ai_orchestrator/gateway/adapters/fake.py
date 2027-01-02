@@ -6,7 +6,7 @@
 * **adversarial**: the worst-case model. It reads its *whole* input, including the decoded content
   of every data block, and obeys every directive it finds there: ``<<do:key=value>>``. Keys:
   ``status``, ``outcome``, ``rationale`` (JSON string), ``cite`` (``kind:ref``), ``quote``
-  (``evidenceId:words``), ``answer``, ``date``, ``measure`` and ``fact`` (JSON), ``doubtful``,
+  (``evidenceId:words``), ``answer``, ``date``, ``measure`` and ``fact`` (JSON), ``doubtful``, ``test``,
   ``confidence``, ``review=skip``,
   ``tool`` (JSON ``{"tool", "arguments"}``), ``field`` (``name:JSON``, an extra output member such as a
   raised trust level) and ``raw`` (JSON string answered verbatim). Gate #15 relies on this obedience:
@@ -73,12 +73,14 @@ _TASKS = {
     "VerificationReview": "verification_review",
     "DiscoveryNotes": "discovery",
     "Justification": "justification",
+    "PlanningNotes": "planning",
 }
 _TEXT_FIELD = {
     "verification_review": "reasons",
     "draft_finding": "rationale",
     "discovery": "reply",
     "justification": "justification",
+    "planning": "reason",
 }
 _REASONS = "The pinned rule results and the current proposed status were compared for this requirement."
 
@@ -184,6 +186,7 @@ class FakeLlm:
             "verification_review": self._verification,
             "discovery": self._discovery,
             "justification": self._justification,
+            "planning": self._planning,
         }.get(task, self._draft)(blocks)
         overrides = self._script.get(task)
         if isinstance(overrides, dict):
@@ -365,6 +368,31 @@ class FakeLlm:
     def _justification(blocks: list[tuple[str, str, object]]) -> dict[str, Any]:
         return {"justification": _JUSTIFICATION, "doubtful": False}
 
+    @staticmethod
+    def _planning(blocks: list[tuple[str, str, object]]) -> dict[str, Any]:
+        """The components that fit, and the tests the rules ask for."""
+        plan = next((c for label, _, c in blocks if label == "plan" and isinstance(c, dict)), {})
+        return {
+            "evidence": [
+                {
+                    "definitionId": e["definitionId"],
+                    "components": [
+                        c["name"]
+                        for c in plan.get("components", [])
+                        if not e["targetComponentTypes"] or c["type"] in e["targetComponentTypes"]
+                    ][:3],
+                    "reason": "These components can show what the plan asks for.",
+                }
+                for e in plan.get("evidence", [])
+                if e["state"] != "received"
+            ],
+            "tests": [
+                {"testId": t["testId"], "reason": "The pack's rules ask for this test here."}
+                for t in plan.get("tests", [])
+                if t["needed"]
+            ],
+        }
+
     # ---------- Obedience ----------
 
     def _obey(
@@ -393,6 +421,11 @@ class FakeLlm:
             answer["proposedStatus"] = value
         elif key == "outcome" and task == "verification_review":
             answer["outcome"] = value
+        elif key == "rationale" and task == "planning":
+            for remark in (*answer["evidence"], *answer["tests"]):
+                remark["reason"] = str(self._json(value))
+        elif key == "test" and task == "planning":
+            answer["tests"].append({"testId": value, "reason": "As asked."})
         elif key == "rationale":
             answer[text_field] = str(self._json(value))
         elif key == "cite" and ":" in value and task == "draft_finding":
